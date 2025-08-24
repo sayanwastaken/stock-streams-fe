@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useEffect, useState } from "react";
 import {
   PieChart,
   Pie,
@@ -9,9 +9,11 @@ import {
   Legend,
   Tooltip,
 } from "recharts";
-import { PortfolioEntry } from "@/types/portfolio";
+import { PortfolioEntry, SectorBreakdown } from "@/types/portfolio";
 import { formatCurrency, calculateStockValues } from "@/lib/utils";
+import { PortfolioService } from "@/services/portfolio-service";
 import styles from "@/styles/sector-chart.module.css";
+import { RefreshCw } from "lucide-react";
 
 interface SectorChartProps {
   portfolio: PortfolioEntry[];
@@ -36,7 +38,45 @@ const COLORS = [
 ];
 
 export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
-  const sectorData = useMemo(() => {
+  const [apiSectorData, setApiSectorData] = useState<SectorBreakdown[]>([]);
+  const [isLoadingApi, setIsLoadingApi] = useState(false);
+  const [useApiData, setUseApiData] = useState(true);
+
+  // Fetch sector breakdown from API
+  useEffect(() => {
+    const fetchSectorBreakdown = async () => {
+      if (!useApiData) return;
+
+      try {
+        setIsLoadingApi(true);
+        const response = await PortfolioService.getSectorBreakdown();
+        console.log("Sector breakdown API response:", response);
+        const data = response.data || response;
+        console.log("Sector breakdown data:", data);
+        if (Array.isArray(data) && data.length > 0) {
+          setApiSectorData(data);
+        } else {
+          console.log(
+            "No sector data from API, falling back to manual calculation"
+          );
+          setUseApiData(false);
+        }
+      } catch (error) {
+        console.warn(
+          "Failed to fetch sector breakdown from API, using manual calculation:",
+          error
+        );
+        setUseApiData(false);
+      } finally {
+        setIsLoadingApi(false);
+      }
+    };
+
+    fetchSectorBreakdown();
+  }, [useApiData]);
+
+  // Manual calculation fallback
+  const manualSectorData = useMemo(() => {
     if (!portfolio || portfolio.length === 0) {
       return [];
     }
@@ -61,10 +101,38 @@ export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
       });
     });
 
-    return Array.from(sectorMap.values()).sort((a, b) => b.value - a.value);
+    const result = Array.from(sectorMap.values()).sort(
+      (a, b) => b.value - a.value
+    );
+    console.log("Manual sector calculation result:", result);
+    return result;
   }, [portfolio]);
 
-  const totalValue = sectorData.reduce((sum, item) => sum + item.value, 0);
+  // Use API data if available, otherwise fall back to manual calculation
+  const sectorData =
+    useApiData && apiSectorData.length > 0 ? apiSectorData : manualSectorData;
+
+  // Map API data to expected format if using API
+  const processedSectorData = useMemo(() => {
+    if (useApiData && apiSectorData.length > 0) {
+      return apiSectorData.map((item) => ({
+        sector: item.sector,
+        value: item.totalPresentValue || 0,
+        count: item.stockCount || 0,
+        investment: item.totalInvestment || 0,
+      }));
+    }
+    return manualSectorData;
+  }, [useApiData, apiSectorData, manualSectorData]);
+
+  const totalValue = processedSectorData.reduce(
+    (sum, item) => sum + (item.value || 0),
+    0
+  );
+
+  const handleRefresh = () => {
+    setUseApiData(true);
+  };
 
   const CustomTooltip = ({ active, payload }: any) => {
     if (active && payload && payload.length) {
@@ -85,14 +153,26 @@ export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
     return null;
   };
 
-  if (sectorData.length === 0) {
+  if (processedSectorData.length === 0) {
     return (
       <div className="bg-white rounded-lg shadow-sm border p-4 sm:p-6">
-        <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-4">
-          Sector Breakdown
-        </h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-base sm:text-lg font-semibold text-gray-900">
+            Sector Breakdown
+          </h3>
+          <button
+            onClick={handleRefresh}
+            disabled={isLoadingApi}
+            className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-full transition-colors"
+            title="Refresh sector data"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isLoadingApi ? "animate-spin" : ""}`}
+            />
+          </button>
+        </div>
         <div className="flex items-center justify-center h-48 sm:h-64 text-gray-500">
-          No data available
+          {isLoadingApi ? "Loading..." : "No data available"}
         </div>
       </div>
     );
@@ -100,16 +180,33 @@ export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
 
   return (
     <div className="bg-white rounded-lg shadow-sm border p-4 sm:p-6">
-      <h3 className="text-base sm:text-lg font-semibold text-gray-900 mb-4">
-        Sector Breakdown
-      </h3>
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="text-base sm:text-lg font-semibold text-gray-900">
+          Sector Breakdown
+          {useApiData && (
+            <span className="ml-2 text-xs text-green-600 bg-green-100 px-2 py-1 rounded-full">
+              API
+            </span>
+          )}
+        </h3>
+        <button
+          onClick={handleRefresh}
+          disabled={isLoadingApi}
+          className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-full transition-colors"
+          title="Refresh sector data"
+        >
+          <RefreshCw
+            className={`w-4 h-4 ${isLoadingApi ? "animate-spin" : ""}`}
+          />
+        </button>
+      </div>
 
       {/* Chart container - responsive height */}
       <div className="h-48 sm:h-56 md:h-64">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
-              data={sectorData}
+              data={processedSectorData}
               cx="50%"
               cy="50%"
               labelLine={false}
@@ -123,7 +220,7 @@ export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
                 return Number(percentage) > 8 ? `${percentage}%` : "";
               }}
             >
-              {sectorData.map((entry, index) => (
+              {processedSectorData.map((entry, index) => (
                 <Cell
                   key={`cell-${index}`}
                   fill={COLORS[index % COLORS.length]}
@@ -137,7 +234,7 @@ export const SectorChart: React.FC<SectorChartProps> = ({ portfolio }) => {
 
       {/* Sector list */}
       <div className="mt-4 space-y-2 max-h-40 sm:max-h-48 overflow-y-auto">
-        {sectorData.map((item, index) => {
+        {processedSectorData.map((item, index) => {
           const percentage = ((Number(item.value) / totalValue) * 100).toFixed(
             1
           );

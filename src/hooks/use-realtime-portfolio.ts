@@ -1,10 +1,11 @@
 // hooks/use-realtime-portfolio.ts
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useWebSocket } from "@/contexts/websocket-context";
 import { PortfolioEntry, Exchange, Sector } from "@/types/portfolio";
 import { PortfolioService } from "@/services/portfolio-service";
+import { toast } from "react-toastify";
 
 interface UseRealtimePortfolioReturn {
   portfolio: PortfolioEntry[];
@@ -24,6 +25,10 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
   const [error, setError] = useState<string | null>(null);
   const [priceUpdates, setPriceUpdates] = useState(new Map());
 
+  // Track the last portfolio state for comparison
+  const lastPortfolioRef = useRef<PortfolioEntry[]>([]);
+  const updateCountRef = useRef(0);
+
   // Load initial portfolio data
   const loadPortfolio = useCallback(async () => {
     try {
@@ -40,7 +45,9 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
         ? response
         : response.data || response;
       console.log("Processed portfolio data:", portfolioData);
+
       setPortfolio(portfolioData);
+      lastPortfolioRef.current = portfolioData;
     } catch (err: any) {
       console.error("Error loading portfolio:", err);
       setError(err.message || "Failed to load portfolio");
@@ -58,6 +65,8 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
   useEffect(() => {
     if (!socket || !isConnected) return;
 
+    console.log("🔌 Setting up WebSocket event listeners");
+
     // Handle real-time price updates
     const handlePriceUpdate = (data: {
       portfolioEntryId: string;
@@ -67,10 +76,11 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
       timestamp: string;
     }) => {
       console.log("💰 Price update received:", data);
+      updateCountRef.current++;
 
       // Update portfolio entry with new price
-      setPortfolio((prev) =>
-        prev.map((entry) =>
+      setPortfolio((prev) => {
+        const updated = prev.map((entry) =>
           entry.id === data.portfolioEntryId
             ? {
                 ...entry,
@@ -89,8 +99,12 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
                     : 0,
               }
             : entry
-        )
-      );
+        );
+
+        // Store updated portfolio for comparison
+        lastPortfolioRef.current = updated;
+        return updated;
+      });
 
       // Track price changes for animations/notifications
       setPriceUpdates((prev) => {
@@ -102,26 +116,78 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
         });
         return newMap;
       });
+
+      // Show toast notification for significant price changes
+      const changePercent = Math.abs(
+        ((data.currentPrice - data.previousPrice) / data.previousPrice) * 100
+      );
+      if (changePercent >= 5) {
+        // Show notification for 5%+ changes
+        const changeDirection =
+          data.currentPrice > data.previousPrice ? "📈" : "📉";
+        toast.info(
+          `${changeDirection} ${data.symbol}: ${data.previousPrice.toFixed(
+            2
+          )} → ${data.currentPrice.toFixed(2)} (${changePercent.toFixed(1)}%)`,
+          { autoClose: 3000 }
+        );
+      }
     };
 
     // Handle portfolio entry additions
     const handleEntryAdded = (data: PortfolioEntry) => {
       console.log("➕ Portfolio entry added:", data);
-      setPortfolio((prev) => [...prev, data]);
+      updateCountRef.current++;
+
+      setPortfolio((prev) => {
+        const updated = [...prev, data];
+        lastPortfolioRef.current = updated;
+        return updated;
+      });
+
+      // Show success notification
+      toast.success(
+        `📊 ${data.stockName} (${data.stockCode}) added to portfolio`,
+        {
+          autoClose: 3000,
+        }
+      );
     };
 
     // Handle portfolio entry updates
     const handleEntryUpdated = (data: PortfolioEntry) => {
       console.log("✏️ Portfolio entry updated:", data);
-      setPortfolio((prev) =>
-        prev.map((entry) => (entry.id === data.id ? data : entry))
-      );
+      updateCountRef.current++;
+
+      setPortfolio((prev) => {
+        const updated = prev.map((entry) =>
+          entry.id === data.id ? data : entry
+        );
+        lastPortfolioRef.current = updated;
+        return updated;
+      });
+
+      // Show info notification
+      toast.info(`✏️ ${data.stockName} (${data.stockCode}) updated`, {
+        autoClose: 2000,
+      });
     };
 
     // Handle portfolio entry deletions
     const handleEntryDeleted = (data: { id: string; symbol: string }) => {
       console.log("🗑️ Portfolio entry deleted:", data);
-      setPortfolio((prev) => prev.filter((entry) => entry.id !== data.id));
+      updateCountRef.current++;
+
+      setPortfolio((prev) => {
+        const updated = prev.filter((entry) => entry.id !== data.id);
+        lastPortfolioRef.current = updated;
+        return updated;
+      });
+
+      // Show warning notification
+      toast.warning(`🗑️ ${data.symbol} removed from portfolio`, {
+        autoClose: 3000,
+      });
     };
 
     // Register event listeners
@@ -132,6 +198,7 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
 
     // Cleanup listeners
     return () => {
+      console.log("🧹 Cleaning up WebSocket event listeners");
       socket.off("price-update", handlePriceUpdate);
       socket.off("portfolio-entry-added", handleEntryAdded);
       socket.off("portfolio-entry-updated", handleEntryUpdated);
@@ -143,6 +210,28 @@ export const useRealtimePortfolio = (): UseRealtimePortfolioReturn => {
   useEffect(() => {
     loadPortfolio();
   }, [loadPortfolio]);
+
+  // Auto-clear old price updates (older than 30 seconds)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setPriceUpdates((prev) => {
+        const now = Date.now();
+        const newMap = new Map();
+
+        for (const [key, value] of prev.entries()) {
+          const updateTime = new Date(value.timestamp).getTime();
+          if (now - updateTime < 30000) {
+            // Keep updates from last 30 seconds
+            newMap.set(key, value);
+          }
+        }
+
+        return newMap;
+      });
+    }, 10000); // Check every 10 seconds
+
+    return () => clearInterval(interval);
+  }, []);
 
   return {
     portfolio,

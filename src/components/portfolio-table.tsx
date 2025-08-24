@@ -21,13 +21,16 @@ import {
   formatPercentage,
   calculateStockValues,
 } from "@/lib/utils";
+import { PortfolioService } from "@/services/portfolio-service";
 import {
   ChevronUp,
   ChevronDown,
   ChevronRight,
   RefreshCw,
   Trash2,
+  Download,
 } from "lucide-react";
+import { toast } from "react-toastify";
 
 interface PortfolioTableProps {
   portfolio: PortfolioEntry[];
@@ -71,6 +74,10 @@ export const PortfolioTable: React.FC<PortfolioTableProps> = ({
   const [grouping, setGrouping] = useState<GroupingState>(["sector"]);
   const [expanded, setExpanded] = useState<ExpandedState>({});
   const [filterExchange, setFilterExchange] = useState<Exchange | "">("");
+  const [refreshingStocks, setRefreshingStocks] = useState<Set<string>>(
+    new Set()
+  );
+  const [isBulkRefreshing, setIsBulkRefreshing] = useState(false);
 
   // Auto-expand all sectors when grouping is enabled
   React.useEffect(() => {
@@ -86,6 +93,46 @@ export const PortfolioTable: React.FC<PortfolioTableProps> = ({
       setExpanded(expandedState);
     }
   }, [grouping, portfolio]);
+
+  // Refresh individual stock price
+  const handleRefreshStock = async (id: string, stockName: string) => {
+    try {
+      setRefreshingStocks((prev) => new Set(prev).add(id));
+      await PortfolioService.updateMarketData(id);
+      toast.success(`${stockName} price updated successfully`);
+      onRefresh(); // Refresh the portfolio data
+    } catch (error: any) {
+      console.error("Error updating stock price:", error);
+      toast.error(
+        `Failed to update ${stockName} price: ${
+          error.message || "Unknown error"
+        }`
+      );
+    } finally {
+      setRefreshingStocks((prev) => {
+        const newSet = new Set(prev);
+        newSet.delete(id);
+        return newSet;
+      });
+    }
+  };
+
+  // Refresh all market data
+  const handleBulkRefresh = async () => {
+    try {
+      setIsBulkRefreshing(true);
+      await PortfolioService.updateAllMarketData();
+      toast.success("All market data updated successfully");
+      onRefresh(); // Refresh the portfolio data
+    } catch (error: any) {
+      console.error("Error updating all market data:", error);
+      toast.error(
+        `Failed to update market data: ${error.message || "Unknown error"}`
+      );
+    } finally {
+      setIsBulkRefreshing(false);
+    }
+  };
 
   // Transform portfolio data for the table
   const data = useMemo<TableData[]>(() => {
@@ -316,19 +363,39 @@ export const PortfolioTable: React.FC<PortfolioTableProps> = ({
         cell: ({ row }) => {
           const isSectorHeader = (row.original as any).isSectorHeader;
           if (isSectorHeader) return "-";
-          if (!onDelete) return null;
+
+          const isRefreshing = refreshingStocks.has(row.original.id);
+
           return (
-            <div className="text-center">
+            <div className="flex items-center justify-center space-x-2">
+              {/* Refresh button */}
               <button
                 onClick={() =>
-                  onDelete(row.original.id, row.original.stockName)
+                  handleRefreshStock(row.original.id, row.original.stockName)
                 }
-                className="text-red-600 hover:text-red-800 hover:bg-red-50 p-2 rounded-md transition-colors"
-                title={`Delete ${row.original.stockName}`}
-                aria-label={`Delete ${row.original.stockName}`}
+                disabled={isRefreshing}
+                className="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-2 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                title={`Refresh ${row.original.stockName} price`}
+                aria-label={`Refresh ${row.original.stockName} price`}
               >
-                <Trash2 className="w-4 h-4" />
+                <RefreshCw
+                  className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
+                />
               </button>
+
+              {/* Delete button */}
+              {onDelete && (
+                <button
+                  onClick={() =>
+                    onDelete(row.original.id, row.original.stockName)
+                  }
+                  className="text-red-600 hover:text-red-800 hover:bg-red-50 p-2 rounded-md transition-colors"
+                  title={`Delete ${row.original.stockName}`}
+                  aria-label={`Delete ${row.original.stockName}`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           );
         },
@@ -433,9 +500,11 @@ export const PortfolioTable: React.FC<PortfolioTableProps> = ({
       {/* Header */}
       <div className="px-4 sm:px-6 py-4 border-b">
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center space-y-4 sm:space-y-0">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Portfolio Holdings ({totalStocks})
-          </h2>
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">
+              Portfolio Holdings ({totalStocks})
+            </h2>
+          </div>
           <div className="flex flex-col sm:flex-row space-y-2 sm:space-y-0 sm:space-x-4">
             <select
               value={filterExchange}
@@ -491,6 +560,19 @@ export const PortfolioTable: React.FC<PortfolioTableProps> = ({
             >
               <RefreshCw className="w-4 h-4" />
               <span>Refresh</span>
+            </button>
+
+            <button
+              onClick={handleBulkRefresh}
+              disabled={isBulkRefreshing}
+              className="px-4 py-2 bg-orange-600 text-white rounded-md text-sm hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2 w-full sm:w-auto focus:ring-2 focus:ring-orange-500 focus:ring-offset-2"
+            >
+              <Download
+                className={`w-4 h-4 ${isBulkRefreshing ? "animate-spin" : ""}`}
+              />
+              <span>
+                {isBulkRefreshing ? "Updating..." : "Update All Prices"}
+              </span>
             </button>
           </div>
         </div>
