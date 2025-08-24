@@ -1,0 +1,51 @@
+.sectorIndicator {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+}
+
+.sectorIndicator0 {
+  background-color: #0088fe;
+}
+.sectorIndicator1 {
+  background-color: #00c49f;
+}
+.sectorIndicator2 {
+  background-color: #ffbb28;
+}
+.sectorIndicator3 {
+  background-color: #ff8042;
+}
+.sectorIndicator4 {
+  background-color: #8884d8;
+}
+.sectorIndicator5 {
+  background-color: #82ca9d;
+}
+.sectorIndicator6 {
+  background-color: #ffc658;
+}
+.sectorIndicator7 {
+  background-color: #ff7c7c;
+}
+.sectorIndicator8 {
+  background-color: #8dd1e1;
+}
+.sectorIndicator9 {
+  background-color: #d084d0;
+}
+.sectorIndicator10 {
+  background-color: #87d068;
+}
+.sectorIndicator11 {
+  background-color: #ffa07a;
+}
+.sectorIndicator12 {
+  background-color: #98d8c8;
+}
+.sectorIndicator13 {
+  background-color: #f7dc6f;
+}
+.sectorIndicator14 {
+  background-color: #bb8fce;
+}
